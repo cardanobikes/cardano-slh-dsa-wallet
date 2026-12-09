@@ -4,6 +4,8 @@ A post-quantum wallet for Cardano built on **SLH-DSA (FIPS 205)**: a final NIST 
 
 **Cost:** 0.303 ADA to execute a spend (2.03B CPU and 2.72M memory, 20% and 16% of a transaction's limits; 2,719-byte script with its key), measured with a full ScriptContext on improve.blue's `uplc-judge` and its pinned PV11 cost model. A whole spend cost 0.89 ADA in fees on Cardano's preprod testnet, most of it for the 7,856-byte signature's size (below).
 
+**v2** makes the same key the wallet's stake credential and DRep credential too, and also signs the fee and the validity range. On preprod it registered, delegated, withdrew, voted and deregistered, at about 0.9 ADA a transaction ([below](#v2-one-post-quantum-key-for-spending-stake-and-drep)).
+
 The signature check is cardanochest's verifier from improve.blue's [plutus-slh-dsa](https://github.com/Ryun1/improve.blue/tree/main/challenges/plutus-slh-dsa) challenge (submission `cardanochest-shared-prefix`), spliced in unchanged. Not audited as a wallet; the verifier itself had a separate audit (see Limits). The keys in the tests are deterministic test keys.
 
 ## How it works
@@ -74,6 +76,109 @@ The check's cost depends on the message signed: 1.98B to 2.08B CPU across these 
 
 Wallet script `8fb260ac8c6363764c9a2438926396b852115caea40fae05957f8c4d`, at `addr_test1wz8myc9v333kxajvngjr3ynrj6u9yy2u46jqlts9j4lccnggd0and`. The harness and a full record of the run are in [post-quantum-cardano/preprod](https://github.com/cardanochest/post-quantum-cardano/tree/main/preprod).
 
+## v2: one post-quantum key for spending, stake and DRep
+
+`onchain/slh_dsa_wallet_v2.uplc` is the same wallet, extended so that the post-quantum key also controls delegation, rewards and governance. Every action ran on preprod (below).
+
+- **One script for every credential.** The script hash is the wallet's payment credential, its stake credential and its DRep credential. The script runs for spending, rewarding (withdrawals), certifying (stake registration, delegation, DRep registration and retirement) and voting. It refuses minting and proposing. An address with the script as both payment and stake credential has no Ed25519 key behind it.
+- **A wider signed message:**
+
+  `blake2b_256("cardanochest/slh-dsa-wallet/v2" ‖ serialiseData([input refs, outputs, fee, mint, certificates, withdrawals, validity range, votes, proposals, treasury donation]))`
+
+  This is a Plutus Data list of those TxInfo fields, in TxInfo order. Certificates, withdrawals and votes are covered, so nobody can swap the pool, the DRep or the vote. The fee and the validity range are covered too (see [What the signature doesn't cover](#what-the-signature-doesnt-cover)).
+- **Still one signature check per transaction.**
+  - If the transaction spends from the wallet, the wallet's first input checks the signature.
+  - Otherwise the check runs on the first entry in the transaction's redeemers whose credential is the wallet's: a certificate, a withdrawal or a vote.
+  - Every other run of the script finds the same entry and defers to it, for 6.8–13.2M CPU.
+- **Bootstrap.** Registering the script stake credential ran the script as well. Conway's registration certificate carries the deposit and needs a witness, so the wallet's own signature is all it takes to start.
+- **The budget is declared before signing.** The fee is signed, and the fee depends on the declared execution budget. Over 40 signatures the check took 1.89–2.13B CPU and 2.62–2.83M memory, so v2 declares 2.2B and 2.9M. If a signature doesn't fit, it's redone with the fee 1 lovelace higher, which changes the message; none of the runs below needed that. On preprod the declared budget came to 13,600–33,400 lovelace more than the checks used. v1 avoids that by tightening its budget after signing.
+
+### v2 on preprod
+
+On 9 December 2026, one key registered the wallet's stake credential, delegated it, registered the wallet as a DRep, delegated the wallet's votes to it, withdrew, voted, then retired the DRep and deregistered while spending from the wallet. Fees and deposits were paid by a separate funding key, except in the last transaction, which the wallet paid itself. [Koios](https://preprod.koios.rest) reports every script as valid.
+
+| Transaction | Run that checks the signature | Block | Fee | Execution used |
+|---|---|---|---|---|
+| Register the stake credential, delegate to a pool | Certificate 0 | 5,510,165 | 909,180 | 2.04B CPU, 2.75M memory (305,716); certificate 1 defers (2,779) |
+| Register as a DRep, delegate the wallet's votes to it | Certificate 0 | 5,510,167 | 909,312 | 1.94B, 2.65M (292,547); certificate 1 defers (2,779) |
+| Withdraw 0 | Withdrawal | 5,510,169 | 901,269 | 2.09B, 2.80M (312,324) |
+| Vote Abstain on an InfoAction as the DRep | Vote | 5,510,170 | 903,029 | 2.00B, 2.71M (301,042) |
+| Spend 100 tADA, retire the DRep, deregister (502 tADA of deposits back) | Wallet input | 5,510,171 | 912,558 | 2.05B, 2.75M (306,326); two certificates defer (1,558 each) |
+
+Amounts in lovelace. All five carried a validity range ending at slot 141,172,628, inside the signed message.
+
+Transactions:
+- Register and delegate: [b4aad9b5…](https://preprod.cardanoscan.io/transaction/b4aad9b57dc35c9d9cf639f8e365b12f9c7a78c84585be67f549d6705167473b)
+- DRep: [24330753…](https://preprod.cardanoscan.io/transaction/243307539f5c53db261644121fa100e22fdebe64f1293337284b54ff4e2427ea)
+- Withdraw: [1d1f36e7…](https://preprod.cardanoscan.io/transaction/1d1f36e78eb0af32c3108a4d87edd0a5b999d338dd7fce4ce0a884908285b52b)
+- Vote: [c15c7f34…](https://preprod.cardanoscan.io/transaction/c15c7f34a7397fefbec1abb04bfae8ecbae8ed3dff78c2b31c95d036ff61e41e)
+- Spend and deregister: [976b7f46…](https://preprod.cardanoscan.io/transaction/976b7f46ab24a968100c828d65133ae626ba504ba5d92adaed1027c2cd7cee43)
+- Setup (reference script, 100 tADA to the wallet; funding key): [8fe3310f…](https://preprod.cardanoscan.io/transaction/8fe3310f72c905d0f84cdf46ee5cc0d8d12d1628b84e6042de549d8cff5795b4)
+
+Where the withdrawal's fee went:
+
+| Part | Lovelace |
+|---|---|
+| Size: 155,381 + 44 × 8,522 bytes | 530,349 |
+| Execution, at the declared 2.2B CPU and 2.9M memory | 325,950 |
+| Reference script: 15 × 2,998 bytes | 44,970 |
+| **Total** | **901,269** |
+
+What the chain shows:
+- **Stake and DRep.** The stake credential was registered and delegated, then deregistered. The DRep was registered, then retired. Both deposits came back, and afterwards the node shows neither the stake address nor the DRep.
+- **The vote.** Koios records it (DRep `drep1y0wlxjqj2q86l6fspav4j830nk9f5vfklvegnhxp30gzh5qkdkq6j`, Abstain, block 5,510,170). After the DRep retired, the vote no longer appears in the proposal's vote map.
+- **The withdrawal** came after the vote delegation, so the rule that withdrawals need a DRep delegation didn't come into play.
+- **Ledger and judge agree.** The online evaluator's costs matched the offline ones exactly. The deferring runs cost the same on the ledger as on the judge.
+
+The v2 script is `ddf34812500fafe9300f59591e2f9d8a9a3136fb3289dcc18bd02bd0` (2,998 bytes with its key). Its addresses:
+- wallet: `addr_test1xrwlxjqj2q86l6fspav4j830nk9f5vfklvegnhxp30gzh5xa7dypy5q04l5nqr6ety0zl8v2ngcnd7ej38wvrz7s90gqs78uwe`
+- stake: `stake_test17rwlxjqj2q86l6fspav4j830nk9f5vfklvegnhxp30gzh5qvkset8`
+
+It uses the same SLH-DSA key as the v1 wallet; the domain tags keep their signatures apart. The pool was `pool1qp2xfc2eml6ut7xvy20rlvc7vwxej0a5c07emt4v3nr3xju7rw0`, and the InfoAction `gov_action1cpu6ve8p4qshvwg6rfjgp07qcmpw7pshczhspuunsv672l6fxtssqhntw0k`. The harness is `preprod/cw2.py` in [post-quantum-cardano](https://github.com/cardanochest/post-quantum-cardano/tree/main/preprod).
+
+### v2 tests
+
+`tests/make_vectors_v2.py` builds 28 cases with the same two test keys and a Python model of the v2 validator. The judge agrees with the model on all 28.
+
+| Case | Result | CPU |
+|---|---|---|
+| Pay with a validity range | Accepted | 2.01B |
+| Pay: tampered signature, another key, a v1 signature, fee changed, validity range moved or dropped, a withdrawal added, a donation added | Rejected | |
+| Register and delegate: certificate 0 checks | Accepted | 2.03B |
+| Register and delegate: certificate 1 defers | Accepted | 13.2M |
+| Register and delegate: no signature, pool changed | Rejected | |
+| DRep registration and vote delegation: certificate 0 checks, certificate 1 defers | Accepted | 2.00B, 13.2M |
+| DRep registration: tampered signature | Rejected | |
+| Withdraw 0 | Accepted | 2.06B |
+| Withdraw: amount changed | Rejected | |
+| Vote | Accepted | 2.09B |
+| Vote: changed to Yes, another key | Rejected | |
+| Spend and deregister: the spend checks, the certificates defer (with or without a signature) | Accepted | 2.00B, 6.8M |
+| Spend and deregister: the spend without a signature | Rejected | |
+| Another script's spend and withdrawal in the same transaction | Accepted | 2.07B |
+| Minting, proposing | Rejected | |
+
+## What the signature doesn't cover
+
+Scripts can't see collateral, metadata or the witness set. They also can't sign the transaction id, because the body commits to the redeemer.
+
+**v1** signs input references and outputs only. Until a spend is confirmed, anyone who sees it can rebuild it under another transaction id, with their own collateral, another validity interval or added metadata, and the script still accepts it. This was shown on preprod for this wallet and for [cardano-pq-vault](https://github.com/cardanochest/cardano-pq-vault), which has operating rule 7 about it. The funds still go only where the outputs say. But:
+- the transaction id isn't fixed until the spend is confirmed;
+- a signed spend doesn't expire: a TTL the signer chose can be dropped;
+- metadata isn't covered;
+- a transaction built on an unconfirmed parent must be signed again if the parent lands under another id.
+
+**v2** also signs the fee and the validity range. Ledger dry runs, rebuilding a signed withdrawal around the same signature:
+
+| Change | Result |
+|---|---|
+| Validity range moved or dropped | Script fails |
+| Fee raised or lowered by 1,000 lovelace | Script fails |
+| Other collateral | Script passes: a valid transaction with another id |
+| Metadata added | Script passes, but the signed fee is now under the minimum: rejected |
+
+So a v2 signer's validity range is binding, and a signed spend can expire. At the minimum fee there's no room left for added metadata or a treasury donation. The transaction id still isn't fixed: another collateral input gives a valid transaction with another id. So a transaction built on an unconfirmed parent can still die and need signing again.
+
 ## Choosing between the post-quantum wallets
 
 | | [cardano-pq-vault](https://github.com/cardanochest/cardano-pq-vault) (WOTS+C) | [cardano-falcon-wallet](https://github.com/cardanochest/cardano-falcon-wallet) (Falcon-512) | **cardano-slh-dsa-wallet** (SLH-DSA) |
@@ -83,7 +188,7 @@ Wallet script `8fb260ac8c6363764c9a2438926396b852115caea40fae05957f8c4d`, at `ad
 | Key use | One signature per key | Many | Many |
 | Signer state | Must never reuse a key | Stateless | **Stateless** |
 | Address | New address every spend | One, reused | One, reused |
-| Staking | Not possible | Any stake credential | Any stake credential |
+| Staking | Not possible | Any stake credential | Any stake credential; v2 is its own stake and DRep credential |
 | Execution per spend | 0.087 ADA | 0.566 ADA | 0.303 ADA |
 | Signature | 2,080 bytes | 2,600 bytes (packed) | 7,856 bytes |
 | Whole spend on preprod | 0.38–0.39 ADA | 0.94 ADA | 0.89 ADA |
@@ -91,8 +196,11 @@ Wallet script `8fb260ac8c6363764c9a2438926396b852115caea40fae05957f8c4d`, at `ad
 ## Limits
 
 - **The verifier** is cardanochest's improve.blue submission. It was audited separately: hash inputs against an independent FIPS 205 verifier in Python, the 6 official vectors (NIST ACVP and CIP-0206) and mutation testing, with no bugs found. That audit covered the verifier, not this wallet around it.
-- **Classical parts.** The collateral input and its Ed25519 witness are classical, but collateral is only taken if the script fails. A classical stake key on the address could have its rewards withdrawn by a quantum attacker; use none or a script stake credential if that matters.
+- **Classical parts.** The collateral input and its Ed25519 witness are classical, but collateral is only taken if the script fails. A classical stake key on the address could have its rewards withdrawn by a quantum attacker; use none, or v2, which is its own stake credential.
 - **Transaction size.** At about 8.7 KB, a spend leaves less room than usual for other scripts and outputs in the same transaction.
+- **Governance (v2).** A post-quantum DRep key protects that DRep's votes; delegators' own stake keys still decide where voting power points.
+- **v2 refuses minting and proposing,** and every action, a vote included, is one transaction of about 8.5 KB and 0.9 ADA.
+- **What the signature doesn't cover:** the transaction id, collateral and metadata, and in v1 also the fee and validity range. See [What the signature doesn't cover](#what-the-signature-doesnt-cover).
 - **Not audited** as a wallet. It has run on preprod (above), not on mainnet.
 
 ## Reproduce
@@ -121,6 +229,24 @@ uplc-judge eval --program slh_dsa_wallet.flat.hex --cases tests/cases.json > tes
 python3 tests/score.py tests/result.json tests/expected.json
 ```
 
+v2:
+
+```
+python3 onchain/gen_wallet_v2.py
+```
+```
+python3 tests/make_vectors_v2.py
+```
+```
+uplc-judge import onchain/slh_dsa_wallet_v2.uplc --out slh_dsa_wallet_v2.flat.hex
+```
+```
+uplc-judge eval --program slh_dsa_wallet_v2.flat.hex --cases tests/cases_v2.json > tests/result_v2.json
+```
+```
+python3 tests/score.py tests/result_v2.json tests/expected_v2.json
+```
+
 `onchain/slh_dsa_verify.uplc` is the submission's `program.flat.hex` decoded with `aiken uplc decode --hex` and put on one line; it re-encodes to the submission's exact 2,371 bytes. The cases pass the wallet's key first, then the ScriptContext.
 
 ## Layout
@@ -128,18 +254,20 @@ python3 tests/score.py tests/result.json tests/expected.json
 - `onchain/gen_wallet.py`: generates the validator around the verifier.
 - `onchain/slh_dsa_verify.flat.hex`, `.uplc`: the verifier from the plutus-slh-dsa submission.
 - `onchain/slh_dsa_wallet.uplc`, `.flat.hex`: the generated validator, unapplied.
+- `onchain/gen_wallet_v2.py`, `onchain/slh_dsa_wallet_v2.uplc`, `.flat.hex`: v2, the same for spending, stake and DRep.
 - `offchain/pdata.py`, `offchain/context.py`: Plutus Data codec, the signed message, and ScriptContext building.
 - `signer/`: FIPS 205 test signer and verifier (RustCrypto `slh-dsa` 0.2.0).
-- `tests/`: vector generation, the builder check, cases, expected results and judge output.
+- `tests/`: vector generation, the builder check, cases, expected results and judge output (`*_v2` for v2).
 
 ## Credits and sources
 
 - **NIST**, FIPS 205 (SLH-DSA), and the **SPHINCS+ team** (Aumasson, Bernstein, Beullens, Dobraunig, Eichlseder, Fluhrer, Gazdag, Hülsing, Kampanakis, Kölbl, Lange, Lauridsen, Mendel, Niederhagen, Rechberger, Rijneveld, Schwabe, Westerbaan).
 - **Ryun1 / improve.blue:** the plutus-slh-dsa challenge, its baseline and judge harness, and the `uplc-judge` with its pinned cost model. The verifier submission builds on Ryun1's `ryun1-try-20261206`: https://github.com/Ryun1/improve.blue
 - **RustCrypto** `slh-dsa`: the signer used for the test vectors.
+- **IntersectMBO** `plutus-ledger-api`: the Plutus V3 ScriptContext, certificate and voter encodings v2 reads.
 - **HarmonicLabs/winternitz-vault:** the first Winternitz vault on Cardano. It signs the serialised inputs and outputs instead of the transaction id, the approach this repository also takes: https://github.com/HarmonicLabs/winternitz-vault
 - **Signed intents and domain separation:** the Cardano Developer Portal's guidance on signature domain separation.
-- **IntersectMBO** cardano-node and cardano-cli, **IOG**'s Mithril (which bootstrapped the preprod node) and **Koios** (an independent check that the preprod transactions landed with valid scripts).
+- **IntersectMBO** cardano-node and cardano-cli, **IOG**'s Mithril (which bootstrapped the preprod node) and **Koios** (an independent check that the preprod transactions landed with valid scripts, and the record of v2's vote).
 - **This repository:** cardanochest (BIKES stake pool), author. Research, code and measurements were done with Claude (Anthropic) as an AI assistant.
 
 ## License
