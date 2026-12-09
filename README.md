@@ -24,6 +24,12 @@ The signature check is cardanochest's verifier from improve.blue's [plutus-slh-d
 
 `offchain/pdata.py` encodes Plutus Data exactly as the `serialiseData` builtin does and computes the message from a transaction's input references and outputs; `offchain/context.py` builds those values in the ledger's Plutus V3 shape. `tests/check_builder.py` checks both against a ScriptContext traced from Aiken, byte for byte. The 32-byte message is then signed by any FIPS 205 implementation in pure mode with an empty context. `signer/` is a small Rust tool doing that with RustCrypto's `slh-dsa`, the crate improve.blue's judge harness uses.
 
+## When CIP-0206 ships
+
+[CIP-0206](https://github.com/cardano-foundation/CIPs/tree/master/CIP-0206) (*ML-DSA and SLH-DSA Signature Verification Builtins*, by Quantova, status Proposed) adds `verifySlhDsaSignature` as a Plutus builtin. It covers this exact parameter set (SLH-DSA-SHA2-128s, algorithm id `0x0004`) in the same mode, pure with an empty context. Its keys and signatures carry a 4-byte versioned header: `01 0004 01` for a key, `01 0004 02` for a signature.
+
+Once a hard fork adds the builtin, the wallet's in-script verifier can be swapped for it, with the script prepending those headers. The keys and signatures a wallet produces stay the same. The script, and so the address, would change, so funds would move once.
+
 ## Tests
 
 `tests/make_vectors.py` signs the messages with two deterministic test keys, builds full ScriptContexts, and gets each case's expected result from a Python model of the validator, whose FIPS 205 checks come from `signer/`. The judge agrees on all 12:
@@ -120,6 +126,7 @@ python3 tests/score.py tests/result.json tests/expected.json
 - **NIST**, FIPS 205 (SLH-DSA), and the **SPHINCS+ team** (Aumasson, Bernstein, Beullens, Dobraunig, Eichlseder, Fluhrer, Gazdag, Hülsing, Kampanakis, Kölbl, Lange, Lauridsen, Mendel, Niederhagen, Rechberger, Rijneveld, Schwabe, Westerbaan).
 - **Ryun1 / improve.blue:** the plutus-slh-dsa challenge, its baseline and judge harness, and the `uplc-judge` with its pinned cost model. The verifier submission builds on Ryun1's `ryun1-try-20261206`: https://github.com/Ryun1/improve.blue
 - **RustCrypto** `slh-dsa`: the signer used for the test vectors.
+- **HarmonicLabs/winternitz-vault:** the first Winternitz vault on Cardano. It signs the serialised inputs and outputs instead of the transaction id, the approach this repository also takes: https://github.com/HarmonicLabs/winternitz-vault
 - **Signed intents and domain separation:** the Cardano Developer Portal's guidance on signature domain separation.
 - **This repository:** cardanochest (BIKES stake pool), author. Research, code and measurements were done with Claude (Anthropic) as an AI assistant.
 
