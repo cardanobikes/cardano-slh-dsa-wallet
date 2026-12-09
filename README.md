@@ -179,6 +179,17 @@ Scripts can't see collateral, metadata or the witness set. They also can't sign 
 
 So a v2 signer's validity range is binding, and a signed spend can expire. At the minimum fee there's no room left for added metadata or a treasury donation. The transaction id still isn't fixed: another collateral input gives a valid transaction with another id. So a transaction built on an unconfirmed parent can still die and need signing again.
 
+The same on preprod, with a second key as the re-wrapper, supplying its own collateral:
+
+| Test | Transaction | Result |
+|---|---|---|
+| A pending v2 spend, rebuilt with the re-wrapper's collateral | [c1cf76a4…](https://preprod.cardanoscan.io/transaction/c1cf76a4e11cd26b280fd7ff2d1e9b8580d2a002cdfc9a87ccecbe02f65de7ec) | Confirmed in block 5,510,202 under another id, script valid. The owner's own transaction (77ca2a9d…) was then refused: "All inputs are spent" |
+| A v2 spend signed with a validity range that had already ended | d97b38c4… | Refused by the node: `OutsideValidityIntervalUTxO` |
+| The same, rebuilt without a validity range | ffeba8b2… | Refused: the script failed |
+| The same, rebuilt with a later validity range | 8ac76a69… | Refused: the script failed |
+
+With the v1 message shape, an expired spend revived this way confirmed (cardano-pq-vault's test, block 5,510,070). The wallet's funds then went home in one v2 merge of two inputs, [d9020d7f…](https://preprod.cardanoscan.io/transaction/d9020d7f50ad3b792a761b3b00f1dbe1bf0e779a6148d2c749e17a4189454604), block 5,510,203, fee 905,836. The first input checked (2.00B CPU, 2.71M memory); the second deferred (14.2M, 29.6K).
+
 ## Choosing between the post-quantum wallets
 
 | | [cardano-pq-vault](https://github.com/cardanochest/cardano-pq-vault) (WOTS+C) | [cardano-falcon-wallet](https://github.com/cardanochest/cardano-falcon-wallet) (Falcon-512) | **cardano-slh-dsa-wallet** (SLH-DSA) |
@@ -188,7 +199,7 @@ So a v2 signer's validity range is binding, and a signed spend can expire. At th
 | Key use | One signature per key | Many | Many |
 | Signer state | Must never reuse a key | Stateless | **Stateless** |
 | Address | New address every spend | One, reused | One, reused |
-| Staking | Not possible | Any stake credential | Any stake credential; v2 is its own stake and DRep credential |
+| Staking | Not possible | Any stake credential; v2 is its own stake and DRep credential | Any stake credential; v2 is its own stake and DRep credential |
 | Execution per spend | 0.087 ADA | 0.566 ADA | 0.303 ADA |
 | Signature | 2,080 bytes | 2,600 bytes (packed) | 7,856 bytes |
 | Whole spend on preprod | 0.38–0.39 ADA | 0.94 ADA | 0.89 ADA |
