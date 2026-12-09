@@ -2,7 +2,7 @@
 
 A post-quantum wallet for Cardano built on **SLH-DSA (FIPS 205)**: a final NIST standard, stateless, with security that rests only on hash functions. Funds sit at a Plutus V3 script tied to one SLH-DSA-SHA2-128s key, with a reusable address, and are spent with a FIPS 205 signature. It works today, with no new builtins.
 
-**Cost:** 0.303 ADA to execute a spend (2.03B CPU and 2.72M memory, 20% and 16% of a transaction's limits; 2,719-byte script with its key), measured with a full ScriptContext on improve.blue's `uplc-judge` and its pinned PV11 cost model. A whole spend should cost about 0.88 ADA in fees, most of it for the 7,856-byte signature's size (estimate below).
+**Cost:** 0.303 ADA to execute a spend (2.03B CPU and 2.72M memory, 20% and 16% of a transaction's limits; 2,719-byte script with its key), measured with a full ScriptContext on improve.blue's `uplc-judge` and its pinned PV11 cost model. A whole spend cost 0.89 ADA in fees on Cardano's preprod testnet, most of it for the 7,856-byte signature's size (below).
 
 The signature check is cardanochest's verifier from improve.blue's [plutus-slh-dsa](https://github.com/Ryun1/improve.blue/tree/main/challenges/plutus-slh-dsa) challenge (submission `cardanochest-shared-prefix`), spliced in unchanged. Not audited as a wallet; the verifier itself had a separate audit (see Limits). The keys in the tests are deterministic test keys.
 
@@ -50,18 +50,29 @@ Once a hard fork adds the builtin, the wallet's in-script verifier can be swappe
 
 The bare verifier costs 0.29–0.31 ADA on fresh signatures, so the wallet logic around it adds about 0.01 ADA.
 
-## Fee estimate for a whole spend
+## On preprod
 
-Not measured on chain. Mainnet parameters (44 lovelace per byte plus 155,381; 15 lovelace per reference-script byte), a transaction of about 8.7 KB (8.1 KB of it the redeemer), the wallet as a reference script:
+The wallet made real spends on Cardano's preprod testnet on 9 December 2026. Each transaction was built with cardano-cli. Its intent was read back from the transaction body and signed, and the finished transaction went through the ledger's own script evaluator before it was submitted. [Koios](https://preprod.koios.rest) reports every script as valid.
+
+| Spend | Transaction | Fee | Execution used |
+|---|---|---|---|
+| Pay 10 tADA, change back to the same address | [e7479a15…](https://preprod.cardanoscan.io/transaction/e7479a15ac3ce0909e20a063294439ef6f92340f82a9f081b9121f236c853b57) | 885,808 | 297,185 (1.98B CPU, 2.68M memory) |
+| Merge that change with a second deposit: the same key signs again | [d30b7c7a…](https://preprod.cardanoscan.io/transaction/d30b7c7ae2120e3786727b4a92a5f21a1ffb84b58a13a038b7393e951b42a774) | 893,023 | 309,691, plus 2,786 for the input that defers |
+
+Amounts in lovelace. A second, independent run with its own key and tooling landed too: a payment from two deposits ([ccfc8d5d…](https://preprod.cardanoscan.io/transaction/ccfc8d5d6a6a68399fd60e5a97f6c81c51263c4cb4ed042eaa99385af09edaf3), 899,732) and a second spend from the same address ([71872c8f…](https://preprod.cardanoscan.io/transaction/71872c8f3027210188834565030f3d8c484c0de9a17fe3b8e4d0900083c88a01), 889,065).
+
+Where the payment's fee went:
 
 | Part | Lovelace |
 |---|---|
-| Size: 155,381 + 44 × ~8,700 | ~538,000 |
-| Execution (measured) | 302,800 |
-| Reference script: 15 × 2,719 | 40,785 |
-| **Total** | **~0.88 ADA** |
+| Size: 155,381 + 44 × 8,515 bytes | 530,041 |
+| Execution, at the declared budget (6% over what it used) | 314,937 |
+| Reference script: 15 × 2,722 bytes | 40,830 |
+| **Total** | **885,808** |
 
-The signature takes about half of the 16 KB maximum transaction size. Each wallet deploys its own reference script once, a refundable deposit of roughly 13 ADA, or includes it in every spend.
+The check's cost depends on the message signed: 1.98B to 2.08B CPU across these spends, against 2.03B on the judge. The signature takes about half of the 16 KB maximum transaction size. Each wallet deploys its own reference script once, a refundable deposit of roughly 13 ADA, or includes it in every spend.
+
+Wallet script `8fb260ac8c6363764c9a2438926396b852115caea40fae05957f8c4d`, at `addr_test1wz8myc9v333kxajvngjr3ynrj6u9yy2u46jqlts9j4lccnggd0and`. The harness and a full record of the run are in [post-quantum-cardano/preprod](https://github.com/cardanochest/post-quantum-cardano/tree/main/preprod).
 
 ## Choosing between the post-quantum wallets
 
@@ -75,14 +86,14 @@ The signature takes about half of the 16 KB maximum transaction size. Each walle
 | Staking | Not possible | Any stake credential | Any stake credential |
 | Execution per spend | 0.087 ADA | 0.566 ADA | 0.303 ADA |
 | Signature | 2,080 bytes | 2,600 bytes (packed) | 7,856 bytes |
-| Whole spend (estimate) | ~0.39 ADA | ~0.93 ADA | ~0.88 ADA |
+| Whole spend on preprod | 0.38–0.39 ADA | 0.94 ADA | 0.89 ADA |
 
 ## Limits
 
 - **The verifier** is cardanochest's improve.blue submission. It was audited separately: hash inputs against an independent FIPS 205 verifier in Python, the 6 official vectors (NIST ACVP and CIP-0206) and mutation testing, with no bugs found. That audit covered the verifier, not this wallet around it.
 - **Classical parts.** The collateral input and its Ed25519 witness are classical, but collateral is only taken if the script fails. A classical stake key on the address could have its rewards withdrawn by a quantum attacker; use none or a script stake credential if that matters.
 - **Transaction size.** At about 8.7 KB, a spend leaves less room than usual for other scripts and outputs in the same transaction.
-- **Not yet run on a testnet,** and the wallet isn't audited.
+- **Not audited** as a wallet. It has run on preprod (above), not on mainnet.
 
 ## Reproduce
 
@@ -128,6 +139,7 @@ python3 tests/score.py tests/result.json tests/expected.json
 - **RustCrypto** `slh-dsa`: the signer used for the test vectors.
 - **HarmonicLabs/winternitz-vault:** the first Winternitz vault on Cardano. It signs the serialised inputs and outputs instead of the transaction id, the approach this repository also takes: https://github.com/HarmonicLabs/winternitz-vault
 - **Signed intents and domain separation:** the Cardano Developer Portal's guidance on signature domain separation.
+- **IntersectMBO** cardano-node and cardano-cli, **IOG**'s Mithril (which bootstrapped the preprod node) and **Koios** (an independent check that the preprod transactions landed with valid scripts).
 - **This repository:** cardanochest (BIKES stake pool), author. Research, code and measurements were done with Claude (Anthropic) as an AI assistant.
 
 ## License
