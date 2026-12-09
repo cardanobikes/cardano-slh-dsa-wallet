@@ -1,0 +1,5 @@
+{
+ "wallet_key": "a47674e65f38dc8545d0bdc23ac97cf41480990cfc61ee94c32feffd13c0dd98",
+ "other_key": "5906469a10549e3c0e24d9845772bdc93494945e59963015b4b25b322ba2f834",
+ "note": "Deterministic SLH-DSA-SHA2-128s TEST keys from signer/ (labels 'wallet' and 'other'). Never use them for funds."
+}

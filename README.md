@@ -1,0 +1,128 @@
+# cardano-slh-dsa-wallet
+
+A post-quantum wallet for Cardano built on **SLH-DSA (FIPS 205)**: a final NIST standard, stateless, with security that rests only on hash functions. Funds sit at a Plutus V3 script tied to one SLH-DSA-SHA2-128s key, with a reusable address, and are spent with a FIPS 205 signature. It works today, with no new builtins.
+
+**Cost:** 0.303 ADA to execute a spend (2.03B CPU and 2.72M memory, 20% and 16% of a transaction's limits; 2,719-byte script with its key), measured with a full ScriptContext on improve.blue's `uplc-judge` and its pinned PV11 cost model. A whole spend should cost about 0.88 ADA in fees, most of it for the 7,856-byte signature's size (estimate below).
+
+The signature check is cardanochest's verifier from improve.blue's [plutus-slh-dsa](https://github.com/Ryun1/improve.blue/tree/main/challenges/plutus-slh-dsa) challenge (submission `cardanochest-shared-prefix`), spliced in unchanged. Not audited as a wallet; the verifier itself had a separate audit (see Limits). The keys in the tests are deterministic test keys.
+
+## How it works
+
+| | |
+|---|---|
+| Script | `wallet(pk)(ctx)`, hand-written UPLC, parameterized by the wallet's 32-byte public key (PK.seed ‖ PK.root). Each wallet is its own script |
+| Address | The wallet script as payment credential, with any stake credential |
+| Datum | None needed |
+| Redeemer | On the wallet's first input in the transaction: the 7,856-byte FIPS 205 signature. On its other inputs: anything, such as an empty byte string |
+| Signed message | `blake2b_256("cardanochest/slh-dsa-wallet/v1" ‖ serialiseData(input references) ‖ serialiseData(outputs))`, signed in FIPS 205 pure mode with an empty context, so over `0x00 ‖ 0x00 ‖ message` |
+
+- **What gets signed.** The validator rebuilds the message from its ScriptContext: every input reference (unique and spent once, so a signature can't be replayed) and every output (so nobody can redirect the funds or add an output). It can't be the transaction id: the body commits to the redeemer through `script_data_hash`, and the redeemer carries the signature. The message has the same shape as in cardanochest's other wallets, with its own domain tag.
+- **One signature check per transaction.** Only the wallet's first input, in the ledger's input order, checks the signature. The wallet's other inputs pass because an earlier input from the same script exists. The ledger runs every input's script, so the transaction is only valid if that first one passes. Merging three deposits costs 0.306 + 0.003 + 0.003 ADA.
+- **Stateless and many-time.** Unlike WOTS+C or LMS, SLH-DSA keeps no state, so the same key and address sign again and again with no counter to track.
+
+## Computing what to sign
+
+`offchain/pdata.py` encodes Plutus Data exactly as the `serialiseData` builtin does and computes the message from a transaction's input references and outputs; `offchain/context.py` builds those values in the ledger's Plutus V3 shape. `tests/check_builder.py` checks both against a ScriptContext traced from Aiken, byte for byte. The 32-byte message is then signed by any FIPS 205 implementation in pure mode with an empty context. `signer/` is a small Rust tool doing that with RustCrypto's `slh-dsa`, the crate improve.blue's judge harness uses.
+
+## Tests
+
+`tests/make_vectors.py` signs the messages with two deterministic test keys, builds full ScriptContexts, and gets each case's expected result from a Python model of the validator, whose FIPS 205 checks come from `signer/`. The judge agrees on all 12:
+
+| Case | Result | CPU | Memory | Execution fee |
+|---|---|---|---|---|
+| Pay 10 ADA, change back to the wallet | Accepted | 2.03B | 2.72M | 0.3028 ADA |
+| Merge 3 deposits: first input | Accepted | 2.04B | 2.75M | 0.3055 ADA |
+| Merge 3 deposits: second, third input | Accepted | 15–17M | 30–34K | 0.0028, 0.0032 ADA |
+| Tampered signature | Rejected | | | |
+| Changed amount | Rejected | | | |
+| Extra output | Rejected | | | |
+| Added input | Rejected | | | |
+| Another wallet's key | Rejected | | | |
+| First wallet input without a signature | Rejected | | | |
+| Deferring to another script's input | Rejected | | | |
+| Not a spend | Rejected | | | |
+
+The bare verifier costs 0.29–0.31 ADA on fresh signatures, so the wallet logic around it adds about 0.01 ADA.
+
+## Fee estimate for a whole spend
+
+Not measured on chain. Mainnet parameters (44 lovelace per byte plus 155,381; 15 lovelace per reference-script byte), a transaction of about 8.7 KB (8.1 KB of it the redeemer), the wallet as a reference script:
+
+| Part | Lovelace |
+|---|---|
+| Size: 155,381 + 44 × ~8,700 | ~538,000 |
+| Execution (measured) | 302,800 |
+| Reference script: 15 × 2,719 | 40,785 |
+| **Total** | **~0.88 ADA** |
+
+The signature takes about half of the 16 KB maximum transaction size. Each wallet deploys its own reference script once, a refundable deposit of roughly 13 ADA, or includes it in every spend.
+
+## Choosing between the post-quantum wallets
+
+| | [cardano-pq-vault](https://github.com/cardanochest/cardano-pq-vault) (WOTS+C) | [cardano-falcon-wallet](https://github.com/cardanochest/cardano-falcon-wallet) (Falcon-512) | **cardano-slh-dsa-wallet** (SLH-DSA) |
+|---|---|---|---|
+| Standard | WOTS+C, no NIST standard | FIPS 206 draft; cheaper variant uses ETHFALCON's hash | **FIPS 205, final** |
+| Security rests on | Hash functions | Lattices | **Hash functions** |
+| Key use | One signature per key | Many | Many |
+| Signer state | Must never reuse a key | Stateless | **Stateless** |
+| Address | New address every spend | One, reused | One, reused |
+| Staking | Not possible | Any stake credential | Any stake credential |
+| Execution per spend | 0.087 ADA | 0.566 ADA | 0.303 ADA |
+| Signature | 2,080 bytes | 2,600 bytes (packed) | 7,856 bytes |
+| Whole spend (estimate) | ~0.39 ADA | ~0.93 ADA | ~0.88 ADA |
+
+## Limits
+
+- **The verifier** is cardanochest's improve.blue submission. It was audited separately: hash inputs against an independent FIPS 205 verifier in Python, the 6 official vectors (NIST ACVP and CIP-0206) and mutation testing, with no bugs found. That audit covered the verifier, not this wallet around it.
+- **Classical parts.** The collateral input and its Ed25519 witness are classical, but collateral is only taken if the script fails. A classical stake key on the address could have its rewards withdrawn by a quantum attacker; use none or a script stake credential if that matters.
+- **Transaction size.** At about 8.7 KB, a spend leaves less room than usual for other scripts and outputs in the same transaction.
+- **Not yet run on a testnet,** and the wallet isn't audited.
+
+## Reproduce
+
+Rust (stable), Python 3, Aiken v1.1.21 (only to re-derive the verifier's text), and `uplc-judge` from https://github.com/Ryun1/improve.blue (`challenges/plutus-slh-dsa/judge`).
+
+```
+cargo build --release --manifest-path signer/Cargo.toml
+```
+```
+python3 onchain/gen_wallet.py
+```
+```
+python3 tests/check_builder.py
+```
+```
+python3 tests/make_vectors.py
+```
+```
+uplc-judge import onchain/slh_dsa_wallet.uplc --out slh_dsa_wallet.flat.hex
+```
+```
+uplc-judge eval --program slh_dsa_wallet.flat.hex --cases tests/cases.json > tests/result.json
+```
+```
+python3 tests/score.py tests/result.json tests/expected.json
+```
+
+`onchain/slh_dsa_verify.uplc` is the submission's `program.flat.hex` decoded with `aiken uplc decode --hex` and put on one line; it re-encodes to the submission's exact 2,371 bytes. The cases pass the wallet's key first, then the ScriptContext.
+
+## Layout
+
+- `onchain/gen_wallet.py`: generates the validator around the verifier.
+- `onchain/slh_dsa_verify.flat.hex`, `.uplc`: the verifier from the plutus-slh-dsa submission.
+- `onchain/slh_dsa_wallet.uplc`, `.flat.hex`: the generated validator, unapplied.
+- `offchain/pdata.py`, `offchain/context.py`: Plutus Data codec, the signed message, and ScriptContext building.
+- `signer/`: FIPS 205 test signer and verifier (RustCrypto `slh-dsa` 0.2.0).
+- `tests/`: vector generation, the builder check, cases, expected results and judge output.
+
+## Credits and sources
+
+- **NIST**, FIPS 205 (SLH-DSA), and the **SPHINCS+ team** (Aumasson, Bernstein, Beullens, Dobraunig, Eichlseder, Fluhrer, Gazdag, Hülsing, Kampanakis, Kölbl, Lange, Lauridsen, Mendel, Niederhagen, Rechberger, Rijneveld, Schwabe, Westerbaan).
+- **Ryun1 / improve.blue:** the plutus-slh-dsa challenge, its baseline and judge harness, and the `uplc-judge` with its pinned cost model. The verifier submission builds on Ryun1's `ryun1-try-20261206`: https://github.com/Ryun1/improve.blue
+- **RustCrypto** `slh-dsa`: the signer used for the test vectors.
+- **Signed intents and domain separation:** the Cardano Developer Portal's guidance on signature domain separation.
+- **This repository:** cardanochest (BIKES stake pool), author. Research, code and measurements were done with Claude (Anthropic) as an AI assistant.
+
+## License
+
+Apache-2.0.

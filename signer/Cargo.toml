@@ -1,0 +1,13 @@
+[package]
+name = "slh-signer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Test-vector tool for cardano-slh-dsa-wallet: deterministic SLH-DSA-SHA2-128s TEST keys, signing
+# and verifying in FIPS 205 pure mode with an empty context, using the same crate and version as
+# improve.blue's plutus-slh-dsa judge harness.
+[dependencies]
+slh-dsa = "=0.2.0"
+sha2 = "0.10"
+hex = "0.4"
