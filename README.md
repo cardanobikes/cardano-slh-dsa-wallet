@@ -6,7 +6,7 @@ A post-quantum wallet for Cardano built on **SLH-DSA (FIPS 205)**: a final NIST 
 
 **v2** makes the same key the wallet's stake credential and DRep credential too, and also signs the fee and the validity range. On preprod it registered, delegated, withdrew, voted and deregistered, at about 0.9 ADA a transaction ([below](#v2-one-post-quantum-key-for-spending-stake-and-drep)).
 
-The signature check is cardanochest's verifier from improve.blue's [plutus-slh-dsa](https://github.com/Ryun1/improve.blue/tree/main/challenges/plutus-slh-dsa) challenge (submission `cardanochest-shared-prefix`), spliced in unchanged. Not audited as a wallet; the verifier itself had a separate audit (see Limits). The keys in the tests are deterministic test keys.
+The signature check is cardanobikes' verifier from improve.blue's [plutus-slh-dsa](https://github.com/Ryun1/improve.blue/tree/main/challenges/plutus-slh-dsa) challenge (submission `cardanochest-shared-prefix`), spliced in unchanged. Not audited as a wallet; the verifier itself had a separate audit (see Limits). The keys in the tests are deterministic test keys.
 
 ## How it works
 
@@ -18,7 +18,7 @@ The signature check is cardanochest's verifier from improve.blue's [plutus-slh-d
 | Redeemer | On the wallet's first input in the transaction: the 7,856-byte FIPS 205 signature. On its other inputs: anything, such as an empty byte string |
 | Signed message | `blake2b_256("cardanochest/slh-dsa-wallet/v1" ‖ serialiseData(input references) ‖ serialiseData(outputs))`, signed in FIPS 205 pure mode with an empty context, so over `0x00 ‖ 0x00 ‖ message` |
 
-- **What gets signed.** The validator rebuilds the message from its ScriptContext: every input reference (unique and spent once, so a signature can't be replayed) and every output (so nobody can redirect the funds or add an output). It can't be the transaction id: the body commits to the redeemer through `script_data_hash`, and the redeemer carries the signature. The message has the same shape as in cardanochest's other wallets, with its own domain tag.
+- **What gets signed.** The validator rebuilds the message from its ScriptContext: every input reference (unique and spent once, so a signature can't be replayed) and every output (so nobody can redirect the funds or add an output). It can't be the transaction id: the body commits to the redeemer through `script_data_hash`, and the redeemer carries the signature. The message has the same shape as in cardanobikes' other wallets, with its own domain tag.
 - **One signature check per transaction.** Only the wallet's first input, in the ledger's input order, checks the signature. The wallet's other inputs pass because an earlier input from the same script exists. The ledger runs every input's script, so the transaction is only valid if that first one passes. Merging three deposits costs 0.306 + 0.003 + 0.003 ADA.
 - **Stateless and many-time.** Unlike WOTS+C or LMS, SLH-DSA keeps no state, so the same key and address sign again and again with no counter to track.
 
@@ -74,7 +74,7 @@ Where the payment's fee went:
 
 The check's cost depends on the message signed: 1.98B to 2.08B CPU across these spends, against 2.03B on the judge. The signature takes about half of the 16 KB maximum transaction size. Each wallet deploys its own reference script once, a refundable deposit of roughly 13 ADA, or includes it in every spend.
 
-Wallet script `8fb260ac8c6363764c9a2438926396b852115caea40fae05957f8c4d`, at `addr_test1wz8myc9v333kxajvngjr3ynrj6u9yy2u46jqlts9j4lccnggd0and`. The harness and a full record of the run are in [post-quantum-cardano/preprod](https://github.com/cardanochest/post-quantum-cardano/tree/main/preprod).
+Wallet script `8fb260ac8c6363764c9a2438926396b852115caea40fae05957f8c4d`, at `addr_test1wz8myc9v333kxajvngjr3ynrj6u9yy2u46jqlts9j4lccnggd0and`. The harness and a full record of the run are in [post-quantum-cardano/preprod](https://github.com/cardanobikes/post-quantum-cardano/tree/main/preprod).
 
 ## v2: one post-quantum key for spending, stake and DRep
 
@@ -134,7 +134,7 @@ The v2 script is `ddf34812500fafe9300f59591e2f9d8a9a3136fb3289dcc18bd02bd0` (2,9
 - wallet: `addr_test1xrwlxjqj2q86l6fspav4j830nk9f5vfklvegnhxp30gzh5xa7dypy5q04l5nqr6ety0zl8v2ngcnd7ej38wvrz7s90gqs78uwe`
 - stake: `stake_test17rwlxjqj2q86l6fspav4j830nk9f5vfklvegnhxp30gzh5qvkset8`
 
-It uses the same SLH-DSA key as the v1 wallet; the domain tags keep their signatures apart. The pool was `pool1qp2xfc2eml6ut7xvy20rlvc7vwxej0a5c07emt4v3nr3xju7rw0`, and the InfoAction `gov_action1cpu6ve8p4qshvwg6rfjgp07qcmpw7pshczhspuunsv672l6fxtssqhntw0k`. The harness is `preprod/cw2.py` in [post-quantum-cardano](https://github.com/cardanochest/post-quantum-cardano/tree/main/preprod).
+It uses the same SLH-DSA key as the v1 wallet; the domain tags keep their signatures apart. The pool was `pool1qp2xfc2eml6ut7xvy20rlvc7vwxej0a5c07emt4v3nr3xju7rw0`, and the InfoAction `gov_action1cpu6ve8p4qshvwg6rfjgp07qcmpw7pshczhspuunsv672l6fxtssqhntw0k`. The harness is `preprod/cw2.py` in [post-quantum-cardano](https://github.com/cardanobikes/post-quantum-cardano/tree/main/preprod).
 
 ### v2 tests
 
@@ -162,7 +162,7 @@ It uses the same SLH-DSA key as the v1 wallet; the domain tags keep their signat
 
 Scripts can't see collateral, metadata or the witness set. They also can't sign the transaction id, because the body commits to the redeemer.
 
-**v1** signs input references and outputs only. Until a spend is confirmed, anyone who sees it can rebuild it under another transaction id, with their own collateral, another validity interval or added metadata, and the script still accepts it. This was shown on preprod for this wallet and for [cardano-pq-vault](https://github.com/cardanochest/cardano-pq-vault), which has operating rule 7 about it. The funds still go only where the outputs say. But:
+**v1** signs input references and outputs only. Until a spend is confirmed, anyone who sees it can rebuild it under another transaction id, with their own collateral, another validity interval or added metadata, and the script still accepts it. This was shown on preprod for this wallet and for [cardano-pq-vault](https://github.com/cardanobikes/cardano-pq-vault), which has operating rule 7 about it. The funds still go only where the outputs say. But:
 - the transaction id isn't fixed until the spend is confirmed;
 - a signed spend doesn't expire: a TTL the signer chose can be dropped;
 - metadata isn't covered;
@@ -192,7 +192,7 @@ With the v1 message shape, an expired spend revived this way confirmed (cardano-
 
 ## Choosing between the post-quantum wallets
 
-| | [cardano-pq-vault](https://github.com/cardanochest/cardano-pq-vault) (WOTS+C) | [cardano-falcon-wallet](https://github.com/cardanochest/cardano-falcon-wallet) (Falcon-512) | **cardano-slh-dsa-wallet** (SLH-DSA) |
+| | [cardano-pq-vault](https://github.com/cardanobikes/cardano-pq-vault) (WOTS+C) | [cardano-falcon-wallet](https://github.com/cardanobikes/cardano-falcon-wallet) (Falcon-512) | **cardano-slh-dsa-wallet** (SLH-DSA) |
 |---|---|---|---|
 | Standard | WOTS+C, no NIST standard | FIPS 206 draft; cheaper variant uses ETHFALCON's hash | **FIPS 205, final** |
 | Security rests on | Hash functions | Lattices | **Hash functions** |
@@ -206,7 +206,7 @@ With the v1 message shape, an expired spend revived this way confirmed (cardano-
 
 ## Limits
 
-- **The verifier** is cardanochest's improve.blue submission. It was audited separately: hash inputs against an independent FIPS 205 verifier in Python, the 6 official vectors (NIST ACVP and CIP-0206) and mutation testing, with no bugs found. That audit covered the verifier, not this wallet around it.
+- **The verifier** is cardanobikes' improve.blue submission. It was audited separately: hash inputs against an independent FIPS 205 verifier in Python, the 6 official vectors (NIST ACVP and CIP-0206) and mutation testing, with no bugs found. That audit covered the verifier, not this wallet around it.
 - **Classical parts.** The collateral input and its Ed25519 witness are classical, but collateral is only taken if the script fails. A classical stake key on the address could have its rewards withdrawn by a quantum attacker; use none, or v2, which is its own stake credential.
 - **Transaction size.** At about 8.7 KB, a spend leaves less room than usual for other scripts and outputs in the same transaction.
 - **Governance (v2).** A post-quantum DRep key protects that DRep's votes; delegators' own stake keys still decide where voting power points.
@@ -279,7 +279,7 @@ python3 tests/score.py tests/result_v2.json tests/expected_v2.json
 - **HarmonicLabs/winternitz-vault:** the first Winternitz vault on Cardano. It signs the serialised inputs and outputs instead of the transaction id, the approach this repository also takes: https://github.com/HarmonicLabs/winternitz-vault
 - **Signed intents and domain separation:** the Cardano Developer Portal's guidance on signature domain separation.
 - **IntersectMBO** cardano-node and cardano-cli, **IOG**'s Mithril (which bootstrapped the preprod node) and **Koios** (an independent check that the preprod transactions landed with valid scripts, and the record of v2's vote).
-- **This repository:** cardanochest (BIKES stake pool), author. Research, code and measurements were done with Claude (Anthropic) as an AI assistant.
+- **This repository:** cardanobikes (BIKES stake pool), author. Research, code and measurements were done with Claude (Anthropic) as an AI assistant.
 
 ## License
 
