@@ -17,7 +17,7 @@ and DRep credentials.
                     certificates, withdrawals, validity range, votes, proposals, treasury donation]))
 
     a Plutus Data list of those TxInfo fields in TxInfo order (the input refs as a list of
-    TxOutRefs). The signature is checked with slh_dsa_verify.uplc, cardanochest's verifier from
+    TxOutRefs). The signature is checked with slh_dsa_verify.uplc, cardanobikes's verifier from
     improve.blue's plutus-slh-dsa challenge (submission cardanochest-shared-prefix), spliced in
     unchanged.
 """

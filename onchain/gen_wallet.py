@@ -4,7 +4,7 @@
     as Data), applied once as the script parameter. On the wallet's first input in the transaction,
     the redeemer is a FIPS 205 signature (7,856 bytes, pure mode, empty context) over
         blake2b_256("cardanochest/slh-dsa-wallet/v1" || serialiseData(input refs) || serialiseData(outputs)),
-    checked with slh_dsa_verify.uplc, cardanochest's verifier from improve.blue's plutus-slh-dsa
+    checked with slh_dsa_verify.uplc, cardanobikes's verifier from improve.blue's plutus-slh-dsa
     challenge (submission cardanochest-shared-prefix), spliced in unchanged. Later inputs
     from the same wallet take any redeemer: the ledger runs every input's script, so they defer to
     the first one, and the signature is checked once per transaction.
